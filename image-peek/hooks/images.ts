@@ -41,6 +41,12 @@ const safeName = (text: string) =>
     .trim()
     .slice(0, 60) || 'image'
 
+// Newest first by the time in the name ("... - 154710936-34 photo.png"), not by the whole
+// name: a different prefix would otherwise pin an old image as the newest forever.
+const timeOf = (name: string) => name.slice(name.indexOf(') - ') + 4)
+
+export const newestFirst = (a: string, b: string) => timeOf(b).localeCompare(timeOf(a))
+
 // "2026-12-14/Image - Claude (2026-12-14) - 015000123-02 photo.png". The milliseconds keep
 // two sessions saving in the same second from picking the same name.
 export function fileName(now: number, order: number, source: string, extension: string) {

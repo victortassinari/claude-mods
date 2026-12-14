@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 // Stands in for the engine: nothing is really written or run.
-function fake(on: any, mime = 'image/png', env: Record<string, string> = { OS: 'Windows_NT', USERPROFILE: '/casa' }) {
+function fake(on: any, mime = 'image/png', env: Record<string, string> = { OS: 'Windows_NT', USERPROFILE: '/casa' }, days?: Record<string, string[]>) {
   const written: string[] = []
   const ran: string[][] = []
   const stored: Record<string, unknown> = {}
@@ -19,6 +19,11 @@ function fake(on: any, mime = 'image/png', env: Record<string, string> = { OS: '
   })
   on('fs.exists', () => ({ value: true }))
   on('fs.list', (_: unknown, e: any) => {
+    // A fixed folder content, when the test gives one.
+    if (days) {
+      const listed = e.path.endsWith('image-peek') ? Object.keys(days) : (days[e.path.split(/[\\/]/).at(-1)] ?? [])
+      return { value: listed.map(name => ({ name })) }
+    }
     const parts = written.filter(p => /\.(png|jpg)$/.test(p)).map(p => p.split('/'))
     const names = parts.map(p => p.at(e.path.endsWith('image-peek') ? -2 : -1))
     return { value: [...new Set(names)].map(name => ({ name })) }
@@ -89,4 +94,12 @@ test('old images are cleaned up once a day, keeping 30 days', async ($, on) => {
   await $.command.run(peek(''))
   expect(m.cleanups().length).toBe(1)
   expect(m.cleanups()[0]?.at(-1)).toBe('30')
+})
+
+test('the list is ordered by time, whatever the file prefix', async ($, on) => {
+  const m = fake(on, 'image/png', undefined, {
+    '2026-12-14': ['Tela - Claude (14-12-2026) - 015806714-01 old.png', 'Image - Claude (2026-12-14) - 155809861-01 new.png'],
+  })
+  await $.command.run(peek(''))
+  expect(m.calls('explorer.exe')[0]?.[1]).toContain('new.png')
 })

@@ -23,7 +23,7 @@ foreach ($folder in Get-ChildItem -LiteralPath $Root -Directory) {
 # Rebuild the list so the thumbnail and the gallery drop what is gone.
 if ($removed) {
   $names = @(Get-ChildItem -LiteralPath $Root -Directory | Where-Object Name -match '^\d{4}-\d{2}-\d{2}$' | Sort-Object Name -Descending |
-    ForEach-Object { $d = $_.Name; Get-ChildItem -LiteralPath $_.FullName -File | Sort-Object Name -Descending | ForEach-Object { "$d/$($_.Name)" } } |
+    ForEach-Object { $d = $_.Name; Get-ChildItem -LiteralPath $_.FullName -File | Sort-Object { $_.Name -replace '^.*?\) - ' } -Descending | ForEach-Object { "$d/$($_.Name)" } } |
     Select-Object -First 300)
   $json = ConvertTo-Json -InputObject $names -Compress
   [IO.File]::WriteAllText((Join-Path $Root 'list.js'), "window.IMAGES=$json", (New-Object Text.UTF8Encoding $false))

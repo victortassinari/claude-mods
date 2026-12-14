@@ -1,7 +1,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 
 import { GALLERY } from './gallery'
-import { extensionFor, fileName, findImages } from './images'
+import { extensionFor, fileName, findImages, newestFirst } from './images'
 import type { Found } from './images'
 
 const WINDOW_OFF = 'windowOff'
@@ -114,7 +114,7 @@ async function listImages($: EngineInterface) {
     .reverse()
   const all: string[] = []
   for (const day of days) {
-    const names = (await $.fs.list(`${root}/${day}`)).map(e => e.name).sort().reverse()
+    const names = (await $.fs.list(`${root}/${day}`)).map(e => e.name).sort(newestFirst)
     all.push(...names.map(n => `${day}/${n}`))
     if (all.length >= 300) break
   }
