@@ -25,13 +25,14 @@ function fake(on: any, mime = 'image/png', env: Record<string, string> = { OS: '
   })
   on('process.run', (_: unknown, e: any) => {
     ran.push(e.argv)
-    return { value: { exitCode: 0, stdout: '', stderr: '' } }
+    return { value: { exitCode: 0, stdout: e.argv[0] === 'uname' ? (env.UNAME ?? '') : '', stderr: '' } }
   })
   on('tool.call', () => ({ result: { type: 'image', file: { base64: 'aGk=', type: mime } } }))
 
   const saved = () => written.filter(p => /\.(png|jpg|exe)$/.test(p))
-  const calls = (program: string) => ran.filter(a => a[0] === program)
-  return { saved, calls }
+  const calls = (program: string) => ran.filter(a => a[0] === program && !a.some(x => x.endsWith('cleanup.ps1')))
+  const cleanups = () => ran.filter(a => a.some(x => x.endsWith('cleanup.ps1')))
+  return { saved, calls, cleanups }
 }
 
 const peek = (args: string) => ({ command: 'peek', args }) as any
@@ -63,8 +64,29 @@ test('/peek off saves without opening the window', async ($, on) => {
   expect(m.calls('powershell.exe')).toEqual([])
 })
 
-test('outside Windows and WSL the mod does nothing', async ($, on) => {
+for (const [system, opener] of [['Darwin', 'open'], ['Linux', 'xdg-open']] as const) {
+  test(`on ${system} it uses the Python window and ${opener}`, async ($, on) => {
+    const m = fake(on, 'image/png', { UNAME: system, HOME: '/home/x', DISPLAY: ':0' })
+    await $.tool.call({ tool: 'Read', file_path: '/x/photo.png' })
+    await $.command.run(peek(''))
+    expect(m.saved().length).toBe(1)
+    expect(m.calls(opener).length).toBe(1)
+    expect(m.calls('sh').some(a => a.some(x => x.endsWith('window.py')))).toBe(true)
+    expect(m.calls('powershell.exe')).toEqual([])
+  })
+}
+
+test('on an unknown system the mod does nothing', async ($, on) => {
   const m = fake(on, 'image/png', { HOME: '/home/x' })
   await $.tool.call({ tool: 'Read', file_path: '/x/photo.png' })
   expect(m.saved()).toEqual([])
+})
+
+test('old images are cleaned up once a day, keeping 30 days', async ($, on) => {
+  const m = fake(on)
+  await $.tool.call({ tool: 'Read', file_path: 'C:/x/one.png' })
+  await $.tool.call({ tool: 'Read', file_path: 'C:/x/two.png' })
+  await $.command.run(peek(''))
+  expect(m.cleanups().length).toBe(1)
+  expect(m.cleanups()[0]?.at(-1)).toBe('30')
 })

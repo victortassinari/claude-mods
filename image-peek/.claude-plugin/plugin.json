@@ -1,7 +1,7 @@
 {
   "name": "image-peek",
-  "version": "1.0.0",
-  "description": "Floating thumbnail of every image Claude sees (Windows and WSL)",
+  "version": "1.2.0",
+  "description": "Floating thumbnail of every image Claude sees (Windows, WSL, macOS, Linux)",
   "author": { "name": "Victor Tassinari" },
   "license": "MIT"
 }

@@ -5,23 +5,40 @@ import { extensionFor, fileName, findImages } from './images'
 import type { Found } from './images'
 
 const WINDOW_OFF = 'windowOff'
+// Screenshots can show passwords or customer data: nothing is kept longer than this.
+const KEEP_DAYS = 30
 
 let order = 0
+let cleanedOn = ''
 let interactive = true
 let cachedRoot: string | undefined
 
-const isWsl = async ($: EngineInterface) => Boolean(await $.env.get('WSL_DISTRO_NAME'))
+type Platform = 'windows' | 'wsl' | 'mac' | 'linux' | 'other'
 
-// The mod relies on PowerShell and Explorer: outside Windows and WSL it does nothing.
-const hasWindows = async ($: EngineInterface) => (await $.env.get('OS')) === 'Windows_NT' || (await isWsl($))
+let cachedPlatform: Platform | undefined
+
+async function platform($: EngineInterface): Promise<Platform> {
+  if (cachedPlatform) return cachedPlatform
+  if (await $.env.get('WSL_DISTRO_NAME')) cachedPlatform = 'wsl'
+  else if ((await $.env.get('OS')) === 'Windows_NT') cachedPlatform = 'windows'
+  else {
+    const system = (await $.process.run(['uname', '-s'])).stdout.trim()
+    cachedPlatform = system === 'Darwin' ? 'mac' : system === 'Linux' ? 'linux' : 'other'
+  }
+  return cachedPlatform
+}
+
+// Windows and WSL use the Windows side (PowerShell, Explorer).
+const onWindows = async ($: EngineInterface) => ['windows', 'wsl'].includes(await platform($))
 
 const output = async ($: EngineInterface, argv: string[]) => (await $.process.run(argv)).stdout.trim()
 
 async function rootFolder($: EngineInterface) {
   if (cachedRoot) return cachedRoot
-  let home = await $.env.get('USERPROFILE')
+  const system = await platform($)
+  let home = system === 'windows' ? await $.env.get('USERPROFILE') : await $.env.get('HOME')
   // On WSL, save in the Windows folder: one thumbnail window serves both sides.
-  if (await isWsl($)) {
+  if (system === 'wsl') {
     const profile = (await $.process.run(['cmd.exe', '/c', 'echo %USERPROFILE%'], { cwd: '/mnt/c' })).stdout.trim()
     home = await output($, ['wslpath', '-u', profile])
   }
@@ -29,24 +46,61 @@ async function rootFolder($: EngineInterface) {
   return cachedRoot
 }
 
-// The path as Windows understands it.
-async function toWindowsPath($: EngineInterface, path: string) {
-  if (await isWsl($)) return output($, ['wslpath', '-w', path])
-  return path.replace(/\//g, '\\')
+// The path as the program that will open it understands it.
+async function nativePath($: EngineInterface, path: string) {
+  const system = await platform($)
+  if (system === 'wsl') return output($, ['wslpath', '-w', path])
+  return system === 'windows' ? path.replace(/\//g, '\\') : path
 }
 
+// Starts a program and lets go of it (macOS and Linux).
+const detached = async ($: EngineInterface, argv: string[]) =>
+  $.process.run(['sh', '-c', 'nohup "$@" >/dev/null 2>&1 &', 'sh', ...argv])
+
 // Opens the floating thumbnail. If one is already open, the new one exits by itself.
-// Start-Process detaches the window, so Claude does not wait for it to close.
 async function showWindow($: EngineInterface) {
+  if (!(await onWindows($))) {
+    // No screen (SSH, server): nothing to draw on.
+    const hasScreen =
+      (await platform($)) === 'mac' || (await $.env.get('DISPLAY')) || (await $.env.get('WAYLAND_DISPLAY'))
+    if (hasScreen) await detached($, ['python3', `${$.plugin.root}/window.py`, await rootFolder($)])
+    return
+  }
   // Inside PowerShell single quotes an apostrophe (O'Brien) has to be doubled.
   const quote = (text: string) => text.replace(/'/g, "''")
-  const script = quote(await toWindowsPath($, `${$.plugin.root}/window.ps1`))
-  const folder = quote(await toWindowsPath($, await rootFolder($)))
+  const script = quote(await nativePath($, `${$.plugin.root}/window.ps1`))
+  const folder = quote(await nativePath($, await rootFolder($)))
+  // Start-Process detaches the window, so Claude does not wait for it to close.
   await $.process.run([
     'powershell.exe',
     '-NoProfile',
     '-Command',
     `Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -STA -ExecutionPolicy Bypass -File "${script}" -Root "${folder}"'`,
+  ])
+}
+
+// Deletes what is older than KEEP_DAYS, at most once a day per session.
+async function cleanUp($: EngineInterface) {
+  const today = new Date(await $.clock.now()).toDateString()
+  if (today === cleanedOn) return
+  cleanedOn = today
+  if (!(await onWindows($))) {
+    await $.process.run(['sh', `${$.plugin.root}/cleanup.sh`, await rootFolder($), String(KEEP_DAYS)])
+    // Drop what is gone from the list.
+    if (await $.fs.exists(`${await rootFolder($)}/list.js`)) await writeList($)
+    return
+  }
+  await $.process.run([
+    'powershell.exe',
+    '-NoProfile',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-File',
+    await nativePath($, `${$.plugin.root}/cleanup.ps1`),
+    '-Root',
+    await nativePath($, await rootFolder($)),
+    '-Days',
+    String(KEEP_DAYS),
   ])
 }
 
@@ -67,15 +121,21 @@ async function listImages($: EngineInterface) {
   return all.slice(0, 300)
 }
 
+async function writeList($: EngineInterface) {
+  await $.fs.write(`${await rootFolder($)}/list.js`, `window.IMAGES=${JSON.stringify(await listImages($))}`)
+}
+
 async function save($: EngineInterface, image: Found, source: string) {
   const extension = extensionFor(image.mime)
-  if (!extension || !(await hasWindows($))) return
+  if (!extension || (await platform($)) === 'other') return
 
   const root = await rootFolder($)
   order += 1
   await $.fs.write(`${root}/${fileName(await $.clock.now(), order, source, extension)}`, { base64: image.base64 })
   await $.fs.write(`${root}/index.html`, GALLERY)
-  await $.fs.write(`${root}/list.js`, `window.IMAGES=${JSON.stringify(await listImages($))}`)
+  await writeList($)
+  // A session left open for days still cleans up.
+  void cleanUp($).catch(() => $.ui.toast('image-peek: could not delete old images'))
 
   // Nobody at the screen (-p, SDK) or window turned off: just save.
   if (!interactive || (await $.store.get(WINDOW_OFF))) return
@@ -84,14 +144,17 @@ async function save($: EngineInterface, image: Found, source: string) {
 }
 
 async function open($: EngineInterface, path: string) {
+  const system = await platform($)
   // explorer.exe uses the default Windows app and exits with code 1 even when it works.
-  await $.process.run(['explorer.exe', await toWindowsPath($, path)])
+  const program = system === 'mac' ? 'open' : system === 'linux' ? 'xdg-open' : 'explorer.exe'
+  await $.process.run([program, await nativePath($, path)])
 }
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     interactive = e.isInteractive
-    if (await hasWindows($)) {
+    if ((await platform($)) !== 'other') {
+      void cleanUp($).catch(() => $.ui.toast('image-peek: could not delete old images'))
       await $.command.register({
         name: 'peek',
         description: 'Images Claude saw: /peek, /peek 3, /peek window, /peek off, /peek on, /peek gallery, /peek folder',

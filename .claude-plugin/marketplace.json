@@ -2,6 +2,6 @@
   "name": "claude-mods",
   "owner": { "name": "Victor Tassinari" },
   "plugins": [
-    { "name": "image-peek", "source": "./image-peek", "description": "Floating thumbnail of every image Claude sees (Windows and WSL)" }
+    { "name": "image-peek", "source": "./image-peek", "description": "Floating thumbnail of every image Claude sees (Windows, WSL, macOS, Linux)" }
   ]
 }

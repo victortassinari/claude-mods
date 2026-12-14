@@ -3,7 +3,13 @@
 Keeps every image Claude sees (files it reads, screenshots from browser and other tools, images you paste) and shows
 it in a floating thumbnail in the screen corner, without taking focus from the terminal.
 
-Runs on Windows and WSL (both use the same folder and the same window). On macOS and plain Linux it does nothing.
+| System | Thumbnail | Needs |
+|---|---|---|
+| Windows, WSL (same folder and same window) | native (PowerShell) | nothing |
+| Linux | Python | `python3-tk`; Pillow for JPEG, WebP and zoom |
+| macOS (**not tested yet**) | Python | `python3` with tkinter; Pillow for JPEG, WebP and zoom |
+
+Without a screen (SSH, server) images are saved and no window opens.
 
 ## Install
 
@@ -31,8 +37,9 @@ Runs on Windows and WSL (both use the same folder and the same window). On macOS
 
 ## Privacy
 
-Images stay **on your computer only**, in `%USERPROFILE%\.claude\image-peek`, one folder per day, and are **never
-deleted automatically**. They may contain passwords or customer data that showed up on screen: delete the folder whenever you like.
+Images stay **on your computer only**, in `~/.claude/image-peek` (`%USERPROFILE%\.claude\image-peek` on Windows and WSL), one folder per day. Images **older than
+30 days are deleted automatically** the next time you use Claude Code; only files the mod wrote are removed. They may
+contain passwords or customer data that showed up on screen: delete the folder whenever you like.
 
 ## Develop
 
