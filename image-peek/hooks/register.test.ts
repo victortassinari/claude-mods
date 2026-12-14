@@ -1,0 +1,70 @@
+import { expect, test } from 'claude-code/testing'
+
+// Stands in for the engine: nothing is really written or run.
+function fake(on: any, mime = 'image/png', env: Record<string, string> = { OS: 'Windows_NT', USERPROFILE: '/casa' }) {
+  const written: string[] = []
+  const ran: string[][] = []
+  const stored: Record<string, unknown> = {}
+  on('env.get', (_: unknown, e: any) => ({ value: env[e.name] }))
+  on('clock.now', () => ({ value: 0 }))
+  on('store.get', (_: unknown, e: any) => ({ value: stored[e.key] }))
+  on('store.set', (_: unknown, e: any) => {
+    stored[e.key] = e.value
+    return { value: undefined }
+  })
+  on('ui.toast', () => ({ value: undefined }))
+  on('fs.write', (_: unknown, e: any) => {
+    written.push(e.path.replace(/\\/g, '/'))
+    return { value: undefined }
+  })
+  on('fs.exists', () => ({ value: true }))
+  on('fs.list', (_: unknown, e: any) => {
+    const parts = written.filter(p => /\.(png|jpg)$/.test(p)).map(p => p.split('/'))
+    const names = parts.map(p => p.at(e.path.endsWith('image-peek') ? -2 : -1))
+    return { value: [...new Set(names)].map(name => ({ name })) }
+  })
+  on('process.run', (_: unknown, e: any) => {
+    ran.push(e.argv)
+    return { value: { exitCode: 0, stdout: '', stderr: '' } }
+  })
+  on('tool.call', () => ({ result: { type: 'image', file: { base64: 'aGk=', type: mime } } }))
+
+  const saved = () => written.filter(p => /\.(png|jpg|exe)$/.test(p))
+  const calls = (program: string) => ran.filter(a => a[0] === program)
+  return { saved, calls }
+}
+
+const peek = (args: string) => ({ command: 'peek', args }) as any
+
+test('saves the image read, shows the thumbnail, and /peek opens it', async ($, on) => {
+  const m = fake(on)
+  await $.tool.call({ tool: 'Read', file_path: 'C:/x/photo.png' })
+  expect(m.saved().length).toBe(1)
+  expect(m.saved()[0]).toContain('photo.png')
+
+  const r = await $.command.run(peek(''))
+  expect(r.text).toContain('Opened:')
+  expect(m.calls('explorer.exe').length).toBe(1)
+  // The window opens without await; by now the call has happened.
+  expect(m.calls('powershell.exe').length).toBe(1)
+})
+
+test('a type outside the list never becomes a file', async ($, on) => {
+  const m = fake(on, 'image/exe')
+  await $.tool.call({ tool: 'Read', file_path: 'C:/x/photo.png' })
+  expect(m.saved()).toEqual([])
+})
+
+test('/peek off saves without opening the window', async ($, on) => {
+  const m = fake(on)
+  await $.command.run(peek('off'))
+  await $.tool.call({ tool: 'Read', file_path: 'C:/x/photo.png' })
+  expect(m.saved().length).toBe(1)
+  expect(m.calls('powershell.exe')).toEqual([])
+})
+
+test('outside Windows and WSL the mod does nothing', async ($, on) => {
+  const m = fake(on, 'image/png', { HOME: '/home/x' })
+  await $.tool.call({ tool: 'Read', file_path: '/x/photo.png' })
+  expect(m.saved()).toEqual([])
+})

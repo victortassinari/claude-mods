@@ -1,0 +1,7 @@
+{
+  "name": "image-peek",
+  "version": "1.0.0",
+  "description": "Floating thumbnail of every image Claude sees (Windows and WSL)",
+  "author": { "name": "Victor Tassinari" },
+  "license": "MIT"
+}
